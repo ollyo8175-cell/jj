@@ -62,31 +62,53 @@ final class AppCoordinator: NSObject {
     private func processCapturedImage(_ capture: CaptureResult, region: CGRect) async {
         let cgImage = capture.cgImage
 
-        if AppSettings.shared.captureFlash {
-            CaptureAnimation.playFlash(in: region)
-        }
-
         do {
             switch captureMode {
             case .text:
+                // Show Google Lens scan animation while OCR runs
+                await withCheckedContinuation { cont in
+                    CaptureAnimation.playScan(in: region) { cont.resume() }
+                }
+
                 let text = try await ocrService.extractText(from: cgImage)
                 guard clipboardManager.copy(text) else {
-                    ToastManager.shared.show(.error(message: "Nothing to copy."))
+                    ToastManager.shared.show(.error(message: "No text was detected in that area."))
                     break
                 }
+
+                CaptureAnimation.playSuccess(in: region)
+
+                let capturedText = text
+                let actions: [ToastAction] = [
+                    ToastAction(title: "Read Aloud", icon: "speaker.wave.2") {
+                        SpeechService.shared.speak(capturedText,
+                                                   rate: AppSettings.shared.speechRate)
+                    },
+                    ToastAction(title: "Show Text", icon: "doc.text") {
+                        TextPreviewWindow.show(capturedText)
+                    },
+                ]
+                ToastManager.shared.show(
+                    .success(emoji: "📋", message: "Text Copied"),
+                    actions: actions,
+                    duration: 5
+                )
                 if AppSettings.shared.speakCopiedText {
                     SpeechService.shared.speak(text, rate: AppSettings.shared.speechRate)
                 }
-                ToastManager.shared.show(.success(emoji: "👍", message: "Copied to Clipboard"))
 
             case .qrCode:
+                await withCheckedContinuation { cont in
+                    CaptureAnimation.playScan(in: region) { cont.resume() }
+                }
                 let payload = try await qrService.detectCode(in: cgImage)
                 guard clipboardManager.copy(payload) else {
-                    ToastManager.shared.show(.error(message: "Nothing to copy."))
+                    ToastManager.shared.show(.error(message: "No QR code detected."))
                     break
                 }
+                CaptureAnimation.playSuccess(in: region)
                 let preview = payload.count > 40 ? String(payload.prefix(40)) + "…" : payload
-                ToastManager.shared.show(.success(emoji: "📋", message: "Copied: \(preview)"))
+                ToastManager.shared.show(.success(emoji: "📷", message: "QR Copied: \(preview)"))
 
             case .screenshot:
                 if AppSettings.shared.copyScreenshotToClipboard {
@@ -94,8 +116,10 @@ final class AppCoordinator: NSObject {
                 }
                 if AppSettings.shared.saveScreenshotToFile {
                     let url = try screenshotService.save(cgImage)
+                    CaptureAnimation.playSuccess(in: region)
                     ToastManager.shared.show(.success(emoji: "📸", message: "Saved \(url.lastPathComponent)"))
                 } else {
+                    CaptureAnimation.playSuccess(in: region)
                     ToastManager.shared.show(.success(emoji: "📸", message: "Screenshot Copied"))
                 }
             }
